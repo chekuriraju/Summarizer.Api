@@ -1,0 +1,50 @@
+# === .NET 10 Specifics ===
+bin/
+obj/
+publish/
+# Avoid checking in compiled DLLs or executables
+*.dll
+*.exe
+*.pdb
+*.user
+*.suo
+
+# === VS Code ===
+.vscode/
+# Note: Keep .vscode/extensions.json if you want to recommend plugins to others, 
+# but ignore the settings/launch configs usually.
+.history/
+*.code-workspace
+
+# === Secrets & Environment ===
+# CRITICAL: Never check in your API Keys or Secrets
+.env
+.env.*
+appsettings.Development.json
+# If you eventually use user-secrets
+secrets.json
+
+# === Package Managers ===
+.metadata
+.gradle/
+node_modules/
+# .NET package folders
+.nuget/
+packages/
+
+# === OS Specifics ===
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# === WSL / Linux specific ===
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+
+# === Ollama / AI Models ===
+# Do not check in large model files if you happen to download them into the project
+*.bin
+*.onnx
+models/
