@@ -48,3 +48,4 @@ desktop.ini
 *.bin
 *.onnx
 models/
+.fake
