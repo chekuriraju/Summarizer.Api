@@ -1,37 +1,21 @@
 using Microsoft.SemanticKernel;
-using Microsoft.SemanticKernel.Connectors.Ollama;
-using Microsoft.Data.Sqlite;
-using Bogus;
+using Summarizer.Api.Models;
+using Summarizer.Api.Services;
+using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // --- 1. SETUP ---
 var ollamaUri = new Uri("http://localhost:11434");
-const string dbPath = "Data Source=memory.db";
 
-// Ensure the table exists on startup
-using (var connection = new SqliteConnection(dbPath))
-{
-    connection.Open();
-    var tableCmd = connection.CreateCommand();
-    tableCmd.CommandText = """
-        CREATE TABLE IF NOT EXISTS NotificationHistory (
-            Id TEXT PRIMARY KEY, 
-            Source TEXT, 
-            Content TEXT, 
-            Summary TEXT, 
-            Timestamp DATETIME
-        )
-    """;
-    tableCmd.ExecuteNonQuery();
-}
-
+builder.Services.AddSingleton<DatabaseService>();
 builder.Services.AddSingleton(sp => 
 {
     var kBuilder = Kernel.CreateBuilder();
     kBuilder.AddOllamaChatCompletion("llama3.2", ollamaUri);
     return kBuilder.Build();
 });
+builder.Services.AddScoped<SummarizationService>();
 
 var app = builder.Build();
 
@@ -44,103 +28,64 @@ app.MapGet("/api/generate-test-data", (NotificationSource source) =>
     return Results.Ok(new { thread = content });
 });
 
-// Channel-Aware Summarizer with Manual SQLite RAG
-app.MapPost("/api/summarize", async (SummaryRequest request, Kernel kernel) =>
+// Streaming Channel-Aware Summarizer
+app.MapPost("/api/summarize-stream", async (SummaryRequest request, SummarizationService summarizer, DatabaseService db) =>
 {
     if (string.IsNullOrWhiteSpace(request.Content))
         return Results.BadRequest("No content provided.");
 
-    // RAG: Manually pull the last 2 relevant summaries from SQLite for context
-    string historicalContext = "";
-    using (var connection = new SqliteConnection(dbPath))
+    return Results.Stream(async (stream) => 
     {
-        await connection.OpenAsync();
-        var selectCmd = connection.CreateCommand();
-        selectCmd.CommandText = "SELECT Summary FROM NotificationHistory ORDER BY Timestamp DESC LIMIT 2";
-        using var reader = await selectCmd.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
+        var fullSummary = new StringBuilder();
+        await foreach (var chunk in summarizer.SummarizeStreamingAsync(request.Content, request.Source))
         {
-            historicalContext += $"- Past Knowledge: {reader.GetString(0)}\n";
-        }
-    }
-
-    // Select the prompt personality based on the source channel
-    string systemInstructions = request.Source switch
-    {
-        NotificationSource.Sms => "You are an SMS Digest assistant. Group by sender and summarize.",
-        NotificationSource.Email => "You are an Email Inbox Manager. Highlight urgent items.",
-        NotificationSource.InApp => "You are a System Monitor. Detect common error themes.",
-        _ => "You are a Chat Historian. Focus on decisions and action items."
-    };
-
-    var prompt = $"""
-        {systemInstructions}
-        
-        {(string.IsNullOrEmpty(historicalContext) ? "" : "PAST CONTEXT:\n" + historicalContext)}
-
-        CONTENT TO PROCESS:
-        {request.Content}
-
-        Return format:
-        URGENCY: [Low/Medium/High]
-        SUMMARY: [Text]
-        """;
-
-    try 
-    {
-        var result = await kernel.InvokePromptAsync(prompt);
-        var summary = result.ToString();
-
-        // SAVE TO SQLITE
-        using (var connection = new SqliteConnection(dbPath))
-        {
-            await connection.OpenAsync();
-            var insertCmd = connection.CreateCommand();
-            insertCmd.CommandText = "INSERT INTO NotificationHistory (Id, Source, Content, Summary, Timestamp) VALUES ($id, $source, $content, $summary, $time)";
-            insertCmd.Parameters.AddWithValue("$id", Guid.NewGuid().ToString());
-            insertCmd.Parameters.AddWithValue("$source", request.Source.ToString());
-            insertCmd.Parameters.AddWithValue("$content", request.Content);
-            insertCmd.Parameters.AddWithValue("$summary", summary);
-            insertCmd.Parameters.AddWithValue("$time", DateTime.Now);
-            await insertCmd.ExecuteNonQueryAsync();
+            fullSummary.Append(chunk);
+            var buffer = Encoding.UTF8.GetBytes(chunk);
+            await stream.WriteAsync(buffer);
+            await stream.FlushAsync();
         }
 
-        return Results.Ok(new { 
-            summary = summary, 
-            contextUsed = !string.IsNullOrEmpty(historicalContext) 
+        // SAVE TO SQLITE AFTER STREAMING COMPLETES
+        await db.SaveNotificationAsync(new NotificationHistory
+        {
+            Source = request.Source,
+            Content = request.Content,
+            Summary = fullSummary.ToString()
         });
-    }
-    catch (Exception ex)
-    {
-        return Results.Problem($"AI Error: {ex.Message}");
-    }
+    }, "text/plain");
 });
 
 // UI Landing Page
 app.MapGet("/", () => Results.Content($$"""
     <html>
-        <body style="font-family: sans-serif; padding: 40px; line-height: 1.6; max-width: 900px; margin: auto; background: #f4f4f9;">
-            <div style="background: white; padding: 30px; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
-                <h1 style="color:#333;">Persisted AI Summarizer</h1>
-                <p>Data is currently being saved to <code>memory.db</code> via SQLite.</p>
+        <body style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 40px; line-height: 1.6; max-width: 900px; margin: auto; background: #f0f2f5;">
+            <div style="background: white; padding: 30px; border-radius: 12px; box-shadow: 0 8px 16px rgba(0,0,0,0.08);">
+                <h1 style="color:#1a73e8; margin-top: 0;">Fast AI Summarizer</h1>
+                <p style="color: #5f6368;">Summaries are stored in <code>memory.db</code> and streamed in real-time.</p>
                 
-                <label><b>Select Channel:</b></label><br>
-                <select id="sourceType" style="padding: 10px; width: 250px; margin-bottom: 20px; border-radius: 5px;">
-                    <option value="3">Chat Thread</option>
-                    <option value="0">SMS Channel</option>
-                    <option value="1">Email Inbox</option>
-                    <option value="2">In-App Notifications</option>
-                </select><br>
+                <div style="display: flex; gap: 20px; margin-bottom: 20px;">
+                    <div style="flex: 1;">
+                        <label><b>Select Channel:</b></label><br>
+                        <select id="sourceType" style="padding: 10px; width: 100%; border-radius: 8px; border: 1px solid #dadce0; margin-top: 5px;">
+                            <option value="3">Chat Thread</option>
+                            <option value="0">SMS Channel</option>
+                            <option value="1">Email Inbox</option>
+                            <option value="2">In-App Notifications</option>
+                        </select>
+                    </div>
+                </div>
 
                 <label><b>Raw Content:</b></label><br>
-                <textarea id="content" rows="10" style="width: 100%; padding: 15px; border: 1px solid #ddd; border-radius: 5px;"></textarea><br><br>
+                <textarea id="content" rows="8" style="width: 100%; padding: 15px; border: 1px solid #dadce0; border-radius: 8px; margin-top: 5px; resize: vertical;"></textarea><br><br>
                 
-                <button onclick="generateData()" style="padding: 12px 20px; background: #6c757d; color: white; border: none; border-radius: 5px; cursor: pointer;"> Mock Data</button>
-                <button onclick="summarize()" style="padding: 12px 25px; background: #007bff; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold;">✨ Summarize</button>
+                <div style="display: flex; gap: 10px;">
+                    <button onclick="generateData()" style="padding: 12px 20px; background: #ea4335; color: white; border: none; border-radius: 8px; cursor: pointer; transition: background 0.2s;"> Mock Data</button>
+                    <button id="summarizeBtn" onclick="summarize()" style="padding: 12px 25px; background: #1a73e8; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; flex: 1; transition: background 0.2s;">Summarize</button>
+                </div>
                 
                 <hr style="margin: 30px 0; border: 0; border-top: 1px solid #eee;">
                 <h3>AI Response:</h3>
-                <div id="result" style="background: #fdfdfe; padding: 20px; border-radius: 8px; border-left: 5px solid #007bff; white-space: pre-wrap; color: #444;">Ready...</div>
+                <div id="result" style="background: #f8f9fa; padding: 20px; border-radius: 8px; border-left: 6px solid #1a73e8; white-space: pre-wrap; color: #3c4043; min-height: 100px; font-size: 1.1em;">Ready...</div>
             </div>
 
             <script>
@@ -155,16 +100,37 @@ app.MapGet("/", () => Results.Content($$"""
                     const content = document.getElementById('content').value;
                     const source = parseInt(document.getElementById('sourceType').value);
                     const resultDiv = document.getElementById('result');
-                    resultDiv.innerText = "Processing...";
+                    const btn = document.getElementById('summarizeBtn');
                     
-                    const response = await fetch('/api/summarize', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ content: content, source: source })
-                    });
+                    if (!content) return alert("Please provide content.");
+
+                    resultDiv.innerText = "";
+                    btn.disabled = true;
+                    btn.innerText = "Processing...";
                     
-                    const data = await response.json();
-                    resultDiv.innerText = (data.contextUsed ? "SQLite History Loaded\n\n" : "") + data.summary;
+                    try {
+                        const response = await fetch('/api/summarize-stream', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ content: content, source: source })
+                        });
+
+                        const reader = response.body.getReader();
+                        const decoder = new TextDecoder();
+                        
+                        while (true) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            
+                            const chunk = decoder.decode(value, { stream: true });
+                            resultDiv.innerText += chunk;
+                        }
+                    } catch (err) {
+                        resultDiv.innerText = "Error: " + err.message;
+                    } finally {
+                        btn.disabled = false;
+                        btn.innerText = "Summarize";
+                    }
                 }
             </script>
         </body>
@@ -172,20 +138,3 @@ app.MapGet("/", () => Results.Content($$"""
     """, "text/html"));
 
 app.Run();
-
-// --- 3. MODELS & HELPERS ---
-
-public enum NotificationSource { Sms = 0, Email = 1, InApp = 2, ChatThread = 3 }
-public record SummaryRequest(string Content, NotificationSource Source);
-
-public static class DataGenerator
-{
-    private static readonly Faker _faker = new();
-    public static string Generate(NotificationSource source) => source switch
-    {
-        NotificationSource.Sms => string.Join("\n", Enumerable.Range(1, 3).Select(_ => $"From: {_faker.Phone.PhoneNumber()} | {_faker.Hacker.Phrase()}")),
-        NotificationSource.Email => $"Subject: {_faker.Company.CatchPhrase()}\nFrom: {_faker.Internet.Email()}\nBody: {_faker.Lorem.Paragraph()}",
-        NotificationSource.InApp => $"[Alert] {_faker.System.FileName()} update: {_faker.System.Exception().Message}",
-        _ => string.Join("\n", Enumerable.Range(1, 5).Select(_ => $"{_faker.Name.FirstName()}: {_faker.Hacker.Phrase()}"))
-    };
-}

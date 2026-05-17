@@ -1,6 +1,6 @@
 # Summarizer.Api - Project Instructions
 
-This project is a .NET 10.0 Minimal API that provides AI-powered summarization for various notification sources (SMS, Email, In-App, Chat). It leverages Microsoft Semantic Kernel with Ollama for AI processing and SQLite for persistent storage of summaries and historical context (RAG).
+This project is a .NET 10.0 Minimal API that provides AI-powered summarization for various notification sources (SMS, Email, In-App, Chat). It leverages Microsoft Semantic Kernel with Ollama for AI processing and SQLite for persistent storage.
 
 ## Architecture & Tech Stack
 
@@ -8,32 +8,30 @@ This project is a .NET 10.0 Minimal API that provides AI-powered summarization f
 - **AI Orchestration:** Microsoft Semantic Kernel
 - **AI Model:** Ollama (default: `llama3.2`)
 - **Database:** SQLite (`memory.db`)
-- **Data Mocking:** Bogus
+- **Data Mocking:** Bogus (English locale)
+- **Performance:** Response streaming implemented for real-time AI feedback.
+- **Accuracy:** History injection (RAG) is currently disabled to ensure strict grounding and prevent hallucinations.
 
 ## Coding Standards & Conventions
 
 - **Language Version:** C# 13
-- **Coding Style:** Follow standard .NET Minimal API patterns. Keep logic concise.
-- **Dependency Injection:** Use Singleton/Scoped services via `builder.Services` as appropriate.
-- **Error Handling:** Use `Results.Problem` or `Results.BadRequest` for API responses.
-- **Async/Await:** Use asynchronous methods for I/O operations (database, AI calls).
-- **Naming:** Follow standard PascalCase for classes/methods and camelCase for local variables.
-
-## Workflow
-
-1.  **AI Prompts:** When modifying prompts, ensure they are clearly delimited and use historical context when available.
-2.  **Database:** Schema changes should be handled in `Program.cs` for now (startup check).
-3.  **Testing:** As the project grows, introduce XUnit or NUnit tests for the core logic.
+- **Coding Style:** Modular architecture with separation of concerns.
+- **Dependency Injection:** Services registered in `Program.cs`.
+- **Async/Await:** All I/O and AI operations are asynchronous.
+- **Streaming:** Use `IAsyncEnumerable` and `Results.Stream` for AI responses.
 
 ## Key Files
 
-- `Program.cs`: Contains all API endpoints, AI logic, and database initialization.
-- `Summarizer.Api.csproj`: Project configuration and package references.
-- `memory.db`: SQLite database file (ignored by git).
+- `Program.cs`: Application entry point and API route definitions.
+- `Models/NotificationModels.cs`: Core data structures and enums.
+- `Services/DatabaseService.cs`: SQLite data access logic.
+- `Services/SummarizationService.cs`: Semantic Kernel logic and strict grounding prompt.
+- `Services/DataGenerator.cs`: Enhanced mock data generation (English).
+- `memory.db`: SQLite database file.
 
 ## Future Improvements
 
-- Refactor `Program.cs` into separate Services and Models as complexity increases.
+- Re-introduce RAG/History with better formatting and filtering.
 - Implement structured logging.
 - Add unit and integration tests.
-- Enhance RAG implementation with vector search (if needed).
+- Enhance UI with more interactive features.
