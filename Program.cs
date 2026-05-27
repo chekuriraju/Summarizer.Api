@@ -2,17 +2,19 @@ using Microsoft.SemanticKernel;
 using Summarizer.Api.Models;
 using Summarizer.Api.Services;
 using System.Text;
+using System.Diagnostics;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // --- 1. SETUP ---
+const string ModelId = "llama3.2";
 var ollamaUri = new Uri("http://localhost:11434");
 
 builder.Services.AddSingleton<DatabaseService>();
 builder.Services.AddSingleton(sp => 
 {
     var kBuilder = Kernel.CreateBuilder();
-    kBuilder.AddOllamaChatCompletion("llama3.2", ollamaUri);
+    kBuilder.AddOllamaChatCompletion(ModelId, ollamaUri);
     return kBuilder.Build();
 });
 builder.Services.AddScoped<SummarizationService>();
@@ -20,6 +22,13 @@ builder.Services.AddScoped<SummarizationService>();
 var app = builder.Build();
 
 // --- 2. API ENDPOINTS ---
+
+// MLOps Metrics Endpoint
+app.MapGet("/api/mlops/metrics", async (DatabaseService db) => 
+{
+    var metrics = await db.GetMetricsAsync();
+    return Results.Ok(metrics);
+});
 
 // Channel-Specific Data Generation
 app.MapGet("/api/generate-test-data", (NotificationSource source) => 
@@ -36,6 +45,7 @@ app.MapPost("/api/summarize-stream", async (SummaryRequest request, Summarizatio
 
     return Results.Stream(async (stream) => 
     {
+        var sw = Stopwatch.StartNew();
         var fullSummary = new StringBuilder();
         await foreach (var chunk in summarizer.SummarizeStreamingAsync(request.Content, request.Source))
         {
@@ -44,13 +54,17 @@ app.MapPost("/api/summarize-stream", async (SummaryRequest request, Summarizatio
             await stream.WriteAsync(buffer);
             await stream.FlushAsync();
         }
+        sw.Stop();
 
-        // SAVE TO SQLITE AFTER STREAMING COMPLETES
+        // SAVE TO SQLITE AFTER STREAMING COMPLETES WITH MLOPS METADATA
         await db.SaveNotificationAsync(new NotificationHistory
         {
             Source = request.Source,
             Content = request.Content,
-            Summary = fullSummary.ToString()
+            Summary = fullSummary.ToString(),
+            ModelName = ModelId,
+            LatencyMs = sw.ElapsedMilliseconds,
+            PromptVersion = "v1.0-grounded"
         });
     }, "text/plain");
 });

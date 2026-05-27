@@ -18,5 +18,8 @@ public record NotificationHistory
     public NotificationSource Source { get; set; }
     public string Content { get; set; } = string.Empty;
     public string Summary { get; set; } = string.Empty;
+    public string ModelName { get; set; } = "unknown";
+    public long LatencyMs { get; set; }
+    public string PromptVersion { get; set; } = "v1.0";
     public DateTime Timestamp { get; set; } = DateTime.Now;
 }

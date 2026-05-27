@@ -11,6 +11,7 @@ This project is a .NET 10.0 Minimal API that provides AI-powered summarization f
 - **Data Mocking:** Bogus (English locale)
 - **Performance:** Response streaming implemented for real-time AI feedback.
 - **Accuracy:** History injection (RAG) is currently disabled to ensure strict grounding and prevent hallucinations.
+- **MLOps:** Model Observability implemented (tracking Latency, Model Metadata, and Prompt Versions).
 
 ## Coding Standards & Conventions
 
@@ -22,16 +23,16 @@ This project is a .NET 10.0 Minimal API that provides AI-powered summarization f
 
 ## Key Files
 
-- `Program.cs`: Application entry point and API route definitions.
-- `Models/NotificationModels.cs`: Core data structures and enums.
-- `Services/DatabaseService.cs`: SQLite data access logic.
+- `Program.cs`: Application entry point, API route definitions, and MLOps instrumentation.
+- `Models/NotificationModels.cs`: Core data structures, including MLOps metadata fields.
+- `Services/DatabaseService.cs`: SQLite data access and performance metrics retrieval.
 - `Services/SummarizationService.cs`: Semantic Kernel logic and strict grounding prompt.
 - `Services/DataGenerator.cs`: Enhanced mock data generation (English).
 - `memory.db`: SQLite database file.
 
 ## Future Improvements
 
+- Add UI visualization for MLOps metrics.
 - Re-introduce RAG/History with better formatting and filtering.
 - Implement structured logging.
 - Add unit and integration tests.
-- Enhance UI with more interactive features.
